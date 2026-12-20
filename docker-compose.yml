@@ -20,9 +20,11 @@ services:
     ports: ["1433:1433"]
     volumes: [sqldata:/var/opt/mssql]
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q 'SELECT 1' || exit 1"]
+      # ADDED: start_period so SQL Server has time to initialize before failing retries
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
       interval: 10s
       retries: 10
+      start_period: 20s # ADDED
 
   rabbitmq:
     image: rabbitmq:3-management
@@ -31,10 +33,13 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
     ports: ["5672:5672", "15672:15672"]
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq # ADDED: persist RabbitMQ queues/definitions across restarts
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       retries: 10
+      start_period: 20s # ADDED
 
   ollama:
     image: ollama/ollama:latest
@@ -42,6 +47,11 @@ services:
     ports: ["11434:11434"]
     volumes: [ollama:/root/.ollama]
     # one time: docker compose exec ollama ollama pull llama3.2:3b
+    healthcheck: # ADDED: report readiness for Ollama in docker compose ps
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      retries: 10
+      start_period: 20s
 
   api:
     build: { context: ., dockerfile: src/GreenCycle.Api/Dockerfile }
@@ -61,9 +71,11 @@ services:
       sqlserver: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health/ready || exit 1"]
+      # CHANGED: use curl (or swap back to wget if your runtime image includes it) and check /health/live or /health/ready
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/ready || exit 1"]
       interval: 15s
       retries: 5
+      start_period: 20s # ADDED
     restart: unless-stopped
 
   rewardsservice:
@@ -91,4 +103,5 @@ services:
 
 volumes:
   sqldata:
+  rabbitmqdata: # ADDED: declared backing volume for RabbitMQ
   ollama:
