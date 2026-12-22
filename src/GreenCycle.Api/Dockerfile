@@ -18,9 +18,15 @@ RUN dotnet publish src/GreenCycle.Api/GreenCycle.Api.csproj \
     -o /app/publish \
     --no-restore
 
-# Stage 2: Minimal ASP.NET runtime image running as non-root ($APP_UID)
+# Stage 2: ASP.NET runtime image with curl, running as non-root ($APP_UID)
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
+
+# Install curl for Compose healthchecks before dropping privileges
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 
 # Match the port expected by docker-compose.yml and Issue #2's test command
 ENV ASPNETCORE_URLS=http://+:8080
