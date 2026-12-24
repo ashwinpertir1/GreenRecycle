@@ -27,7 +27,7 @@ jobs:
       - run: dotnet build --no-restore -c Release
       - run: dotnet format --verify-no-changes --no-restore
       - name: Test with coverage (Testcontainers uses the runner's Docker)
-        run: dotnet test --no-build -c Release --collect:"XPlat Code Coverage" --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+        run: dotnet test --no-build -c Release --collect:"XPlat Code Coverage" --logger trx --results-directory TestResults
       - name: Publish test summary
         if: always()
         uses: dorny/test-reporter@v1
@@ -84,5 +84,3 @@ jobs:
           name: models
           path: models
           if-no-files-found: ignore
-
-  # Added later: SonarCloud analysis (M4) and docker build/push to GHCR plus deploy (M8) make the changes in it
