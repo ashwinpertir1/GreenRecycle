@@ -58,6 +58,34 @@ public sealed class PickupWorkflowTests
     }
 
     [Fact]
+    public void Book_WhenNoItems_ThrowsInvalidOperationException()
+    {
+        var zoneId = Guid.NewGuid();
+        var collector = new Collector(Guid.NewGuid(), "Raju", zoneId, maxStopsPerWindow: 2);
+        var request = new PickupRequest(
+            Guid.NewGuid(), Guid.NewGuid(), zoneId,
+            new DateOnly(2026, 12, 24),
+            new TimeWindow(new TimeOnly(9, 0), new TimeOnly(11, 0)));
+
+        Assert.Throws<InvalidOperationException>(() => request.Book(collector));
+    }
+
+    [Fact]
+    public void Book_WhenCollectorInDifferentZone_ThrowsInvalidOperationException()
+    {
+        var collector = new Collector(Guid.NewGuid(), "Raju", Guid.NewGuid(), maxStopsPerWindow: 2);
+        var paper = new WasteCategory(Guid.NewGuid(), "Paper", 4m);
+        var request = new PickupRequest(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            new DateOnly(2026, 12, 24),
+            new TimeWindow(new TimeOnly(9, 0), new TimeOnly(11, 0)));
+
+        request.AddItem(paper, 2m);
+
+        Assert.Throws<InvalidOperationException>(() => request.Book(collector));
+    }
+
+    [Fact]
     public void Complete_WhenNotBooked_ThrowsInvalidOperationException()
     {
         var zoneId = Guid.NewGuid();

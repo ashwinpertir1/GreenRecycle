@@ -7,10 +7,10 @@ namespace GreenCycle.UnitTests.Domain;
 public sealed class TimeWindowTests
 {
     [Theory]
-    [InlineData(8, 0, 10, 0, 9, 0, 11, 0, true)]
+    [InlineData(8, 0, 10, 0, 9, 0, 11, 0, true)]  // overlapping
     [InlineData(8, 0, 10, 0, 10, 0, 12, 0, false)] // adjacent, not overlapping
     [InlineData(8, 0, 12, 0, 9, 0, 10, 0, true)]  // contained
-    [InlineData(14, 0, 16, 0, 8, 0, 10, 0, false)]
+    [InlineData(14, 0, 16, 0, 8, 0, 10, 0, false)] // disjoint
     public void Overlaps_WhenComparingWindows_ReturnsExpectedResult(
         int s1, int sm1, int e1, int em1,
         int s2, int sm2, int e2, int em2,

@@ -6,6 +6,8 @@ using GreenCycle.Domain.ValueObjects;
 
 using Xunit;
 
+namespace GreenCycle.UnitTests.Domain;
+
 public sealed class WalletAndLedgerTests
 {
     [Theory]
@@ -19,6 +21,13 @@ public sealed class WalletAndLedgerTests
                   + (plasticKg > 0 ? PointsPolicy.CalculatePoints(plasticKg, plasticRate) : 0);
 
         Assert.Equal(expected, pts);
+    }
+
+    [Fact]
+    public void PointsPolicy_WhenWeightNonPositive_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            PointsPolicy.CalculatePoints(0m, 4m));
     }
 
     [Fact]
@@ -44,7 +53,9 @@ public sealed class WalletAndLedgerTests
         Assert.Equal(32, wallet.Balance);
 
         var ex = Assert.Throws<InsufficientPointsException>(() =>
-            wallet.Redeem(50, "Reward redemption"));
+        {
+            wallet.Redeem(50, "Reward redemption");
+        });
         Assert.Equal(32, ex.AvailablePoints);
         Assert.Equal(50, ex.RequestedPoints);
     }
