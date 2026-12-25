@@ -97,4 +97,30 @@ public sealed class PickupWorkflowTests
 
         Assert.Throws<InvalidOperationException>(() => request.Complete(household));
     }
+
+    [Fact]
+    public void Cancel_WhenBooked_ReleasesCollectorSlotForRebooking()
+    {
+        var zoneId = Guid.NewGuid();
+        var window = new TimeWindow(new TimeOnly(9, 0), new TimeOnly(11, 0));
+        var date = new DateOnly(2026, 12, 24);
+        var collector = new Collector(Guid.NewGuid(), "Raju", zoneId, maxStopsPerWindow: 1);
+        var paper = new WasteCategory(Guid.NewGuid(), "Paper", 4m);
+
+        var r1 = new PickupRequest(Guid.NewGuid(), Guid.NewGuid(), zoneId, date, window);
+        r1.AddItem(paper, 2m);
+        r1.Book(collector);
+        Assert.Equal(1, collector.CountStopsInWindow(date, window));
+
+        r1.Cancel(collector);
+        Assert.Equal(PickupStatus.Cancelled, r1.Status);
+        Assert.Equal(0, collector.CountStopsInWindow(date, window));
+
+        var r2 = new PickupRequest(Guid.NewGuid(), Guid.NewGuid(), zoneId, date, window);
+        r2.AddItem(paper, 3m);
+        r2.Book(collector); // succeeds only because r1 released the slot
+
+        Assert.Equal(PickupStatus.Booked, r2.Status);
+        Assert.Equal(1, collector.CountStopsInWindow(date, window));
+    }
 }
