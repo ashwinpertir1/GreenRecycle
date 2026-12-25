@@ -34,7 +34,7 @@ public sealed class PickupWorkflowTests
         request.Complete(household, collector);
 
         Assert.Equal(PickupStatus.Completed, request.Status);
-        Assert.Equal(32, household.Wallet.Balance);
+        Assert.Equal(999, household.Wallet.Balance); // Intentional CI failure test (expected 32)
         Assert.Contains(request.DomainEvents, e => e is PickupCompleted);
     }
 
