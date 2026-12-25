@@ -2,23 +2,26 @@ namespace GreenCycle.DataGen.Generation;
 
 public static class SeasonalRules
 {
-    private static readonly HashSet<DateOnly> DiwaliSpikeDays =
+    private static readonly (DateOnly Start, DateOnly End)[] DiwaliWindows =
     [
-        // 2025 Diwali window
-        new(2025, 10, 18), new(2025, 10, 19), new(2025, 10, 20),
-        new(2025, 10, 21), new(2025, 10, 22), new(2025, 10, 23),
-        // 2026 Diwali window
-        new(2026, 11, 6), new(2026, 11, 7), new(2026, 11, 8),
-        new(2026, 11, 9), new(2026, 11, 10), new(2026, 11, 11)
+        (new DateOnly(2024, 10, 28), new DateOnly(2024, 11, 5)),
+        (new DateOnly(2025, 10, 17), new DateOnly(2025, 10, 25))
     ];
 
     public static double SeasonFactor(DateOnly day)
     {
-        if (DiwaliSpikeDays.Contains(day))
-            return 1.65; // Diwali clean-up spike
+        foreach (var (start, end) in DiwaliWindows)
+        {
+            if (day >= start && day <= end)
+            {
+                return 1.65;
+            }
+        }
 
-        if (day.Month is >= 7 and <= 9)
-            return 0.78; // Monsoon dip
+        if (day.Month is 7 or 8)
+        {
+            return 0.78;
+        }
 
         return 1.0;
     }

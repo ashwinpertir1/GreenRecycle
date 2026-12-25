@@ -3,89 +3,165 @@ using System.Text;
 
 using GreenCycle.DataGen.Options;
 
-namespace GreenCycle.DataGen.Generation;
+using Microsoft.Extensions.Options;
 
-public sealed record WeighingRecord(
-    string WeighingId,
-    string PickupId,
-    string ZoneId,
-    DateOnly Date,
-    double WeightKg,
-    bool IsAnomaly);
+namespace GreenCycle.DataGen.Generation;
 
 public sealed class PickupHistoryGenerator
 {
-    public IReadOnlyList<WeighingRecord> Generate(int seed, string outputDir, DataGenOptions options)
+    private readonly DataGenOptions _options;
+
+    public PickupHistoryGenerator(IOptions<DataGenOptions> options)
     {
-        Directory.CreateDirectory(outputDir);
+        _options = options.Value;
+    }
+
+    public void Generate(int seed, string outputDirectory)
+    {
+        Directory.CreateDirectory(outputDirectory);
+
         var rng = new Random(seed);
+        var startDate = _options.StartDate;
+        var endDate = startDate.AddYears(_options.Years);
+        var totalDays = Math.Max(1, endDate.DayNumber - startDate.DayNumber);
 
-        var startDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddYears(-options.Years));
-        var endDate = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var zoneCount = Math.Max(1, _options.Zones);
+        var householdsPerZone = Math.Max(1, _options.HouseholdsPerZone);
+        var anomalyRate = Math.Clamp(_options.AnomalyRate, 0.0, 1.0);
 
-        using var householdsOut = new StreamWriter(Path.Combine(outputDir, "households.csv"), false, Encoding.UTF8);
-        using var pickupsOut = new StreamWriter(Path.Combine(outputDir, "pickups.csv"), false, Encoding.UTF8);
-        using var weighingsOut = new StreamWriter(Path.Combine(outputDir, "weighings.csv"), false, Encoding.UTF8);
-        using var ledgerOut = new StreamWriter(Path.Combine(outputDir, "ledger_entries.csv"), false, Encoding.UTF8);
-        using var truthOut = new StreamWriter(Path.Combine(outputDir, "weighing_anomalies_truth.csv"), false, Encoding.UTF8);
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-        householdsOut.WriteLine("HouseholdId,ZoneId,CycleWeeks");
-        pickupsOut.WriteLine("PickupId,HouseholdId,ZoneId,ScheduledDate,Status");
-        weighingsOut.WriteLine("WeighingId,PickupId,ZoneId,RecordedAt,WeightKg");
-        ledgerOut.WriteLine("LedgerId,HouseholdId,ZoneId,Date,PointsDelta");
-        truthOut.WriteLine("WeighingId,ZoneId,ActualKg,ReportedKg,Reason");
+        using var householdsWriter = new StreamWriter(Path.Combine(outputDirectory, "households.csv"), false, utf8NoBom);
+        using var pickupsWriter = new StreamWriter(Path.Combine(outputDirectory, "pickups.csv"), false, utf8NoBom);
+        using var weighingsWriter = new StreamWriter(Path.Combine(outputDirectory, "weighings.csv"), false, utf8NoBom);
+        using var ledgerWriter = new StreamWriter(Path.Combine(outputDirectory, "ledger_entries.csv"), false, utf8NoBom);
+        using var truthWriter = new StreamWriter(Path.Combine(outputDirectory, "weighing_anomalies_truth.csv"), false, utf8NoBom);
 
-        var weighings = new List<WeighingRecord>();
-        int pickupSeq = 1;
-        int weighingSeq = 1;
-        int ledgerSeq = 1;
+        householdsWriter.WriteLine("household_id,zone_id,cycle_weeks,base_kg");
+        pickupsWriter.WriteLine("pickup_id,household_id,zone_id,scheduled_date,status");
+        weighingsWriter.WriteLine("weighing_id,pickup_id,zone_id,timestamp_utc,weight_kg");
+        ledgerWriter.WriteLine("entry_id,household_id,pickup_id,points,reason");
+        truthWriter.WriteLine("weighing_id,zone_id,actual_kg,reported_kg,reason");
 
-        for (int z = 1; z <= options.Zones; z++)
+        var households = new List<HouseholdRecord>(zoneCount * householdsPerZone);
+        var householdSeq = 1;
+
+        for (var z = 1; z <= zoneCount; z++)
         {
             var zoneId = $"Z{z}";
-            for (int h = 1; h <= options.HouseholdsPerZone; h++)
+            for (var h = 0; h < householdsPerZone; h++)
             {
-                var householdId = $"H-{z}-{h:000}";
-                int cycleWeeks = rng.Next(2, 7); // 2 to 6 weeks
-                householdsOut.WriteLine($"{householdId},{zoneId},{cycleWeeks}");
+                var householdId = $"H-{householdSeq:D5}";
+                householdSeq++;
 
-                var current = startDate.AddDays(rng.Next(0, cycleWeeks * 7));
-                while (current <= endDate)
-                {
-                    var pickupId = $"P-{pickupSeq++:000000}";
-                    pickupsOut.WriteLine($"{pickupId},{householdId},{zoneId},{current:yyyy-MM-dd},Completed");
+                var cycleWeeks = rng.Next(2, 7);
+                var baseKg = Math.Round(2.0 + (rng.NextDouble() * 6.0), 2);
 
-                    double baseKg = 2.0 + rng.NextDouble() * 5.0;
-                    double season = SeasonalRules.SeasonFactor(current);
-                    double noise = 1.0 + (rng.NextDouble() - 0.5) * 0.2;
-                    double actualKg = Math.Round(Math.Max(0.3, baseKg * season * noise), 2);
-
-                    bool isAnomaly = rng.NextDouble() < options.AnomalyRate;
-                    double reportedKg = actualKg;
-
-                    var weighingId = $"W-{weighingSeq++:000000}";
-                    if (isAnomaly)
-                    {
-                        double inflation = 2.5 + rng.NextDouble() * 2.5; // 2.5x to 5.0x
-                        reportedKg = Math.Round(actualKg * inflation, 2);
-                        truthOut.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                            $"{weighingId},{zoneId},{actualKg:F2},{reportedKg:F2},InflatedWeight"));
-                    }
-
-                    weighingsOut.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                        $"{weighingId},{pickupId},{zoneId},{current:yyyy-MM-dd}T09:00:00Z,{reportedKg:F2}"));
-
-                    int points = (int)Math.Round(actualKg * 10);
-                    ledgerOut.WriteLine($"L-{ledgerSeq++:000000},{householdId},{zoneId},{current:yyyy-MM-dd},{points}");
-
-                    weighings.Add(new WeighingRecord(weighingId, pickupId, zoneId, current, reportedKg, isAnomaly));
-
-                    int jitterDays = rng.Next(-2, 3);
-                    current = current.AddDays(cycleWeeks * 7 + jitterDays);
-                }
+                households.Add(new HouseholdRecord(householdId, zoneId, cycleWeeks, baseKg));
+                householdsWriter.WriteLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0},{1},{2},{3:F2}",
+                    householdId,
+                    zoneId,
+                    cycleWeeks,
+                    baseKg));
             }
         }
 
-        return weighings;
+        var pickupSeq = 1;
+        var weighingSeq = 1;
+        var ledgerSeq = 1;
+
+        foreach (var household in households)
+        {
+            var cycleDays = household.CycleWeeks * 7;
+            var offsetDays = rng.Next(0, cycleDays);
+
+            while (offsetDays < totalDays)
+            {
+                var pickupDate = startDate.AddDays(offsetDays);
+                var pickupId = $"P-{pickupSeq:D6}";
+                pickupSeq++;
+
+                var seasonalFactor = SeasonalRules.SeasonFactor(pickupDate);
+                var jitter = 0.85 + (rng.NextDouble() * 0.30);
+                var actualKg = Math.Round(Math.Max(0.25, household.BaseKg * seasonalFactor * jitter), 2);
+
+                var isCompleted = rng.NextDouble() < 0.94;
+                var status = isCompleted ? "Completed" : "Missed";
+
+                pickupsWriter.WriteLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0},{1},{2},{3:yyyy-MM-dd},{4}",
+                    pickupId,
+                    household.HouseholdId,
+                    household.ZoneId,
+                    pickupDate,
+                    status));
+
+                if (isCompleted)
+                {
+                    var weighingId = $"W-{weighingSeq:D6}";
+                    weighingSeq++;
+
+                    var hour = rng.Next(7, 19);
+                    var minute = rng.Next(0, 60);
+                    var timestampUtc = new DateTime(
+                        pickupDate.Year,
+                        pickupDate.Month,
+                        pickupDate.Day,
+                        hour,
+                        minute,
+                        0,
+                        DateTimeKind.Utc);
+
+                    var isAnomaly = rng.NextDouble() < anomalyRate;
+                    var reportedKg = actualKg;
+
+                    if (isAnomaly)
+                    {
+                        var multiplier = 2.5 + (rng.NextDouble() * 2.5);
+                        reportedKg = Math.Round(actualKg * multiplier, 2);
+
+                        truthWriter.WriteLine(string.Format(
+                            CultureInfo.InvariantCulture,
+                            "{0},{1},{2:F2},{3:F2},InflatedWeight",
+                            weighingId,
+                            household.ZoneId,
+                            actualKg,
+                            reportedKg));
+                    }
+
+                    weighingsWriter.WriteLine(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3:yyyy-MM-dd'T'HH:mm:ss'Z'},{4:F2}",
+                        weighingId,
+                        pickupId,
+                        household.ZoneId,
+                        timestampUtc,
+                        reportedKg));
+
+                    var points = Math.Max(1, (int)Math.Round(actualKg * 10));
+                    var entryId = $"L-{ledgerSeq:D6}";
+                    ledgerSeq++;
+
+                    ledgerWriter.WriteLine(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3},PickupWeight",
+                        entryId,
+                        household.HouseholdId,
+                        pickupId,
+                        points));
+                }
+
+                offsetDays += cycleDays;
+            }
+        }
     }
+
+    private sealed record HouseholdRecord(
+        string HouseholdId,
+        string ZoneId,
+        int CycleWeeks,
+        double BaseKg);
 }

@@ -1,39 +1,71 @@
+using System.Globalization;
+
 namespace GreenCycle.DataGen.Import;
 
-public sealed record ImportReport(int TotalRows, int ImportedRows, int BadRows);
+public sealed record WeighingRecord(
+    string WeighingId,
+    string PickupId,
+    string ZoneId,
+    DateTime TimestampUtc,
+    double WeightKg);
 
-public static class CsvImporter
+public sealed class CsvImporter
 {
-    public static ImportReport ImportWeighings(string csvPath)
+    public List<WeighingRecord> ImportWeighings(string csvPath)
     {
+        var records = new List<WeighingRecord>();
         if (!File.Exists(csvPath))
         {
-            Console.Error.WriteLine($"Missing file: {csvPath}");
-            return new ImportReport(0, 0, 0);
+            Console.WriteLine($"[WARN] File not found: {csvPath}");
+            return records;
         }
 
-        int total = 0, ok = 0, bad = 0;
-        int lineNo = 0;
+        var lineNumber = 0;
+        var badCount = 0;
 
         foreach (var line in File.ReadLines(csvPath))
         {
-            lineNo++;
-            if (lineNo == 1 || string.IsNullOrWhiteSpace(line))
-                continue;
-
-            total++;
-            var parts = line.Split(',');
-            if (parts.Length < 5 || !double.TryParse(parts[4], System.Globalization.NumberStyles.Any,
-                    System.Globalization.CultureInfo.InvariantCulture, out var kg) || kg < 0)
+            lineNumber++;
+            if (lineNumber == 1 && line.StartsWith("weighing_id,", StringComparison.OrdinalIgnoreCase))
             {
-                bad++;
-                Console.Error.WriteLine($"[WARN] Line {lineNo}: invalid weighing row -> {line}");
                 continue;
             }
 
-            ok++;
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            var parts = line.Split(',');
+            if (parts.Length != 5)
+            {
+                badCount++;
+                Console.WriteLine($"[WARN] Line {lineNumber}: expected 5 columns, got {parts.Length}.");
+                continue;
+            }
+
+            if (!DateTime.TryParse(
+                    parts[3],
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out var timestampUtc))
+            {
+                badCount++;
+                Console.WriteLine($"[WARN] Line {lineNumber}: invalid timestamp '{parts[3]}'.");
+                continue;
+            }
+
+            if (!double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var weightKg) || weightKg <= 0)
+            {
+                badCount++;
+                Console.WriteLine($"[WARN] Line {lineNumber}: invalid weight '{parts[4]}'.");
+                continue;
+            }
+
+            records.Add(new WeighingRecord(parts[0], parts[1], parts[2], timestampUtc, weightKg));
         }
 
-        return new ImportReport(total, ok, bad);
+        Console.WriteLine($"Imported {records.Count} valid weighings, bad={badCount}.");
+        return records;
     }
 }

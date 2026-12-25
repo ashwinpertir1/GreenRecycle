@@ -6,55 +6,67 @@ using GreenCycle.DataGen.Reporting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Configuration.AddJsonFile("appsettings.json", optional: true);
-builder.Services.Configure<DataGenOptions>(builder.Configuration.GetSection(DataGenOptions.SectionName));
-builder.Services.AddTransient<PickupHistoryGenerator>();
+
+builder.Configuration
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
+
+builder.Services
+    .AddOptions<DataGenOptions>()
+    .Bind(builder.Configuration.GetSection(DataGenOptions.SectionName));
+
+builder.Services.AddSingleton<ItemCatalogGenerator>();
+builder.Services.AddSingleton<PickupHistoryGenerator>();
+builder.Services.AddSingleton<CsvImporter>();
+builder.Services.AddSingleton<LinqSummaryPrinter>();
 
 using var host = builder.Build();
-var options = host.Services.GetRequiredService<IOptions<DataGenOptions>>().Value;
 
 if (args.Length == 0)
 {
-    Console.WriteLine("Usage: generate --seed 42 --out data/generated | import <weighings.csv>");
+    Console.WriteLine("Usage:");
+    Console.WriteLine("  generate --seed <int> --out <dir>");
+    Console.WriteLine("  import <path-to-weighings.csv>");
     return 1;
 }
 
-switch (args[0])
+var command = args[0].ToLowerInvariant();
+
+if (command == "generate")
 {
-    case "generate":
-        int seed = GetIntArg(args, "--seed", 42);
-        string outDir = GetStringArg(args, "--out", "data/generated");
+    var seed = 42;
+    var outDir = "data/generated";
 
-        int itemCount = ItemCatalogGenerator.WriteItemsCsv(options.ItemsCsvPath, seed, 600);
-        var generator = host.Services.GetRequiredService<PickupHistoryGenerator>();
-        var records = generator.Generate(seed, outDir, options);
+    for (var i = 1; i < args.Length - 1; i++)
+    {
+        if (args[i] == "--seed" && int.TryParse(args[i + 1], out var parsedSeed))
+        {
+            seed = parsedSeed;
+        }
+        else if (args[i] == "--out")
+        {
+            outDir = args[i + 1];
+        }
+    }
 
-        Console.WriteLine($"Wrote {itemCount} items to {options.ItemsCsvPath} and generated {outDir}.");
-        LinqSummaryPrinter.Print(records);
-        return 0;
+    var itemGenerator = host.Services.GetRequiredService<ItemCatalogGenerator>();
+    var generator = host.Services.GetRequiredService<PickupHistoryGenerator>();
+    var summary = host.Services.GetRequiredService<LinqSummaryPrinter>();
 
-    case "import":
-        string path = args.Length > 1 ? args[1] : "data/generated/weighings.csv";
-        var report = CsvImporter.ImportWeighings(path);
-        Console.WriteLine($"Import complete: total={report.TotalRows}, ok={report.ImportedRows}, bad={report.BadRows}");
-        return 0;
-
-    default:
-        Console.Error.WriteLine($"Unknown command: {args[0]}");
-        return 1;
+    itemGenerator.Generate(seed);
+    generator.Generate(seed, outDir);
+    summary.Print(outDir);
+    return 0;
 }
 
-static int GetIntArg(string[] args, string name, int fallback)
+if (command == "import" && args.Length >= 2)
 {
-    int idx = Array.IndexOf(args, name);
-    return (idx >= 0 && idx + 1 < args.Length && int.TryParse(args[idx + 1], out var v)) ? v : fallback;
+    var importer = host.Services.GetRequiredService<CsvImporter>();
+    importer.ImportWeighings(args[1]);
+    return 0;
 }
 
-static string GetStringArg(string[] args, string name, string fallback)
-{
-    int idx = Array.IndexOf(args, name);
-    return (idx >= 0 && idx + 1 < args.Length) ? args[idx + 1] : fallback;
-}
+Console.Error.WriteLine($"Unknown command: {command}");
+return 1;

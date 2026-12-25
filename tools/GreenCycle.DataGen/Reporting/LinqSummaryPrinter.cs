@@ -1,43 +1,78 @@
 using System.Globalization;
 
-using GreenCycle.DataGen.Generation;
+using GreenCycle.DataGen.Import;
 
 namespace GreenCycle.DataGen.Reporting;
 
-public static class LinqSummaryPrinter
+public sealed class LinqSummaryPrinter
 {
-    public static void Print(IReadOnlyList<WeighingRecord> records)
+    public void Print(string outputDirectory)
     {
-        Console.WriteLine("=== LINQ Summary ===");
-        Console.WriteLine($"Total weighings: {records.Count}");
-        Console.WriteLine($"Planted anomalies: {records.Count(r => r.IsAnomaly)} ({100.0 * records.Count(r => r.IsAnomaly) / Math.Max(1, records.Count):F2}%)");
+        var weighingsPath = Path.Combine(outputDirectory, "weighings.csv");
+        var truthPath = Path.Combine(outputDirectory, "weighing_anomalies_truth.csv");
 
-        var byZone = records
-            .GroupBy(r => r.ZoneId)
-            .OrderBy(g => g.Key)
-            .Select(g => new
+        var importer = new CsvImporter();
+        var records = importer.ImportWeighings(weighingsPath);
+
+        var truthIds = new HashSet<string>(StringComparer.Ordinal);
+        if (File.Exists(truthPath))
+        {
+            foreach (var line in File.ReadLines(truthPath).Skip(1))
             {
-                Zone = g.Key,
-                Count = g.Count(),
-                TotalKg = g.Sum(x => x.WeightKg),
-                AvgKg = g.Average(x => x.WeightKg)
-            });
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
 
-        foreach (var z in byZone)
-            Console.WriteLine($"  {z.Zone}: {z.Count} rows | {z.TotalKg:F1} kg | avg {z.AvgKg:F2} kg");
+                var id = line.Split(',')[0];
+                if (!string.IsNullOrWhiteSpace(id))
+                {
+                    truthIds.Add(id);
+                }
+            }
+        }
 
-        var weeklyTop = records
+        var zoneGroups = records
+            .GroupBy(r => r.ZoneId)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToList();
+
+        var anomalyCount = records.Count(r => truthIds.Contains(r.WeighingId));
+        var anomalyPct = records.Count == 0 ? 0.0 : (anomalyCount * 100.0) / records.Count;
+
+        Console.WriteLine($"Summary: zones={zoneGroups.Count}, weighings={records.Count}, anomalies={anomalyCount} ({anomalyPct:F2}%)");
+        foreach (var group in zoneGroups)
+        {
+            var totalKg = group.Sum(r => r.WeightKg);
+            var avgKg = group.Average(r => r.WeightKg);
+            Console.WriteLine(string.Format(
+                CultureInfo.InvariantCulture,
+                "  {0}: count={1}, total_kg={2:F2}, avg_kg={3:F2}",
+                group.Key,
+                group.Count(),
+                totalKg,
+                avgKg));
+        }
+
+        var topWeeks = records
             .GroupBy(r => (
                 Zone: r.ZoneId,
-                Year: ISOWeek.GetYear(r.Date.ToDateTime(TimeOnly.MinValue)),
-                Week: ISOWeek.GetWeekOfYear(r.Date.ToDateTime(TimeOnly.MinValue))
-            ))
-            .Select(g => new { g.Key.Zone, g.Key.Year, g.Key.Week, Kg = g.Sum(x => x.WeightKg) })
-            .OrderByDescending(x => x.Kg)
+                Year: ISOWeek.GetYear(r.TimestampUtc),
+                Week: ISOWeek.GetWeekOfYear(r.TimestampUtc)))
+            .Select(g => new { g.Key.Zone, g.Key.Year, g.Key.Week, TotalKg = g.Sum(x => x.WeightKg) })
+            .OrderByDescending(x => x.TotalKg)
             .Take(5);
 
-        Console.WriteLine("Top 5 zone-weeks (spike check):");
-        foreach (var w in weeklyTop)
-            Console.WriteLine($"  {w.Zone} {w.Year}-W{w.Week:00}: {w.Kg:F1} kg");
+        Console.WriteLine("Top 5 zone-weeks by kg:");
+        foreach (var item in topWeeks)
+        {
+            Console.WriteLine(string.Format(
+                CultureInfo.InvariantCulture,
+                "  {0} {1}-W{2:D2}: {3:F2} kg",
+                item.Zone,
+                item.Year,
+                item.Week,
+                item.TotalKg));
+        }
     }
 }
